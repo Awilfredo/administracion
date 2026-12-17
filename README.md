@@ -138,6 +138,29 @@ sudo crontab -l -u wilfredo
 tail -f storage/logs/laravel.log   # revisar el log de las ejecuciones
 ```
 
+## Alta de empleado jefe — un jefe activo por area
+
+Al crear un empleado marcado como **Jefe**, el sistema evita que un area quede con dos jefes activos y ofrece reasignar el jefe inmediato (`anajef`) de los empleados del area.
+
+### Como se detecta el jefe actual de un area
+
+`aplicaciones.pro_anacod` no guarda quien es jefe, asi que se deduce de `anajef` (`Empleado::jefeActualDeArea`):
+
+1. Se toman los empleados activos (`anasta='A'`, `anatip='U'`) del area y se agrupan por su `anajef`, solo si ese jefe tambien esta activo.
+2. El candidato con mas empleados a cargo es el jefe del area si **pertenece al area** o tiene a cargo a **mas de la mitad** de sus empleados.
+3. Si `anajef` apunta a un usuario inactivo o inexistente, el area queda "sin jefe activo".
+
+Las areas evaluadas son las `jefaturas` marcadas en el formulario o, si no hay ninguna, el `anarea` del empleado.
+
+### Flujo
+
+1. **Formulario de alta** (`SanForm.jsx`): al marcar "Jefe" se consulta `GET /empleados/jefe-area?areas[]=...` y se muestra un aviso por cada area con jefe activo, con la casilla "Reemplaza al jefe actual".
+2. **`EmpleadoController::store`**: repite la validacion en el servidor. Si hay jefe activo y no se marco `reemplazar_jefe`, rechaza el alta con un error en `jefaturas`.
+3. **Ficha del nuevo jefe** (`Show.jsx`): se abre `ActualizarJefeAreaModal` con los empleados activos de esas areas (sin el nuevo jefe ni el jefe reemplazado), todos marcados y con su jefe actual.
+4. **Confirmar**: `POST /empleados/{anacod}/actualizar-jefe-area` actualiza `anajef` en una transaccion y deja en el log (`Empleados: anajef actualizado por alta de jefe`) el valor anterior de cada empleado, para poder revertirlo a mano.
+
+Solo se modifica `anajef`; `lider_area`, `segundo_jefe` y el jefe inmediato de mensajeria no cambian. Al jefe reemplazado no se le hace ningun cambio.
+
 ## Learning Laravel
 
 Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.

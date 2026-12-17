@@ -60,6 +60,96 @@ class Empleado extends Model {
         return $areas;
     }
 
+    /**
+     * Jefe activo actual de un area.
+     *
+     * pro_anacod no guarda quien es jefe, asi que se deduce de anajef: entre los
+     * empleados activos del area, se agrupan por su jefe (que tambien debe estar
+     * activo) y se toma el que tiene mas empleados a cargo. Cuenta como jefe del
+     * area solo si pertenece a ella o si tiene a cargo a mas de la mitad del area;
+     * asi un gerente de otra area que solo supervisa al jefe no se confunde con el.
+     *
+     * @return array{anacod:string,ananam:string,anarea:string,a_cargo:int}|null
+     */
+    public static function jefeActualDeArea( string $area ): ?array {
+        $area = strtoupper( trim( $area ) );
+        if ( $area === '' ) {
+            return null;
+        }
+
+        $total = (int) DB::connection( 'san' )->selectOne(
+            "SELECT COUNT(*) AS total FROM aplicaciones.pro_anacod
+             WHERE UPPER(TRIM(anarea)) = ? AND anasta = 'A' AND anatip = 'U'",
+            [ $area ]
+        )->total;
+
+        $candidatos = DB::connection( 'san' )->select(
+            "SELECT j.anacod, j.ananam, j.anarea, COUNT(*) AS a_cargo
+             FROM aplicaciones.pro_anacod e
+             JOIN aplicaciones.pro_anacod j
+               ON UPPER(TRIM(j.anacod)) = UPPER(TRIM(e.anajef))
+              AND j.anasta = 'A' AND j.anatip = 'U'
+             WHERE UPPER(TRIM(e.anarea)) = ? AND e.anasta = 'A' AND e.anatip = 'U'
+               AND UPPER(TRIM(e.anacod)) <> UPPER(TRIM(e.anajef))
+             GROUP BY j.anacod, j.ananam, j.anarea
+             ORDER BY a_cargo DESC",
+            [ $area ]
+        );
+
+        foreach ( $candidatos as $c ) {
+            $esDelArea = strtoupper( trim( (string) $c->anarea ) ) === $area;
+            if ( $esDelArea || $c->a_cargo * 2 > $total ) {
+                return [
+                    'anacod' => trim( $c->anacod ),
+                    'ananam' => $c->ananam,
+                    'anarea' => trim( (string) $c->anarea ),
+                    'a_cargo' => (int) $c->a_cargo,
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Jefe activo por area para una lista de areas: [area => jefe|null].
+     */
+    public static function jefesActualesDeAreas( array $areas ): array {
+        $resultado = [];
+        foreach ( array_unique( array_filter( array_map( fn( $a ) => strtoupper( trim( (string) $a ) ), $areas ) ) ) as $area ) {
+            $resultado[ $area ] = self::jefeActualDeArea( $area );
+        }
+        return $resultado;
+    }
+
+    /**
+     * Empleados activos de las areas indicadas, para proponer cambiarles el jefe.
+     */
+    public static function empleadosActivosDeAreas( array $areas, array $excluir = [] ): array {
+        $areas = array_values( array_unique( array_filter( array_map( fn( $a ) => strtoupper( trim( (string) $a ) ), $areas ) ) ) );
+        if ( empty( $areas ) ) {
+            return [];
+        }
+        $excluir = array_values( array_filter( array_map( fn( $a ) => strtoupper( trim( (string) $a ) ), $excluir ) ) );
+
+        $sql = "SELECT anacod, ananam, anarea, anajef FROM aplicaciones.pro_anacod
+                WHERE anasta = 'A' AND anatip = 'U'
+                  AND UPPER(TRIM(anarea)) IN (" . implode( ',', array_fill( 0, count( $areas ), '?' ) ) . ")";
+        $bindings = $areas;
+        if ( ! empty( $excluir ) ) {
+            $sql .= " AND UPPER(TRIM(anacod)) NOT IN (" . implode( ',', array_fill( 0, count( $excluir ), '?' ) ) . ")";
+            $bindings = array_merge( $bindings, $excluir );
+        }
+        $sql .= " ORDER BY anarea, ananam";
+
+        return array_map( fn( $r ) => [
+            'anacod' => trim( $r->anacod ),
+            'ananam' => $r->ananam,
+            'anarea' => trim( (string) $r->anarea ),
+            'anajef' => $r->anajef !== null ? trim( $r->anajef ) : null,
+        ], DB::connection( 'san' )->select( $sql, $bindings ) );
+    }
+
     public static function posiciones() {
         $posiciones = DB::connection( 'san' )->select( "SELECT DISTINCT anapos FROM aplicaciones.pro_anacod WHERE anasta='A' AND anatip='U'" );
         return $posiciones;

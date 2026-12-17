@@ -45,6 +45,7 @@ function Create({
         isBoss: false,
         freelance: false,
         jefaturas: [],
+        reemplazar_jefe: false,
     });
 
     const { generatePassword, makeAnacod } = CrearEmpleado();
@@ -54,7 +55,7 @@ function Create({
         "anacod", "ananam", "anapai", "anamai", "anasta", "anatel", "anarea",
         "anarad", "anajef", "folcod", "folcodreal", "anaext", "anapos",
         "anames", "anadia", "fecha_ingreso", "horario_id", "isBoss",
-        "lider_area", "anaimg", "usuario_mensajeria", "usuario_red_control",
+        "lider_area", "jefaturas", "anaimg", "usuario_mensajeria", "usuario_red_control",
         "salario", "cuenta", "imei", "imei_real", "sim", "sim_real",
         "anapas", "direccion", "anatel_real",
     ];

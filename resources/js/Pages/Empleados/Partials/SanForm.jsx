@@ -3,6 +3,7 @@ import Select from "./Select";
 import { CheckBoxGroup } from "@/Components/CheckBoxGroup";
 import { useEffect, useState } from "react";
 import PresupuestosUserSection from "./PresupuestosUserSection";
+import { apiFetch } from "@/Helpers/apiFetch";
 
 function SanForm({
     data = {},
@@ -41,6 +42,39 @@ function SanForm({
             jefaturas: jefaturas,
         });
     }, [jefaturas]);
+
+    // Un area no puede tener dos jefes activos: al marcar "Jefe" se consulta
+    // si las areas de jefatura (o, si no hay, su area) ya tienen jefe activo.
+    const [jefesActuales, setJefesActuales] = useState({});
+    const areasJefatura = (
+        jefaturas.length > 0 ? jefaturas : data.anarea ? [data.anarea] : []
+    ).map((a) => String(a).trim().toUpperCase());
+    const areasJefaturaKey = areasJefatura.join(",");
+
+    useEffect(() => {
+        if (tipo !== "crear" || !data.isBoss || areasJefatura.length === 0) {
+            setJefesActuales({});
+            return;
+        }
+        let cancelado = false;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await apiFetch(
+                    route("empleados.jefe-area", { areas: areasJefatura })
+                );
+                if (!cancelado) setJefesActuales(res?.jefes || {});
+            } catch (e) {
+                console.log(e);
+                if (!cancelado) setJefesActuales({});
+            }
+        }, 300);
+        return () => {
+            cancelado = true;
+            clearTimeout(timer);
+        };
+    }, [tipo, data.isBoss, areasJefaturaKey]);
+
+    const areasConJefe = Object.entries(jefesActuales).filter(([, j]) => j);
 
     return (
         <div className="flex justify-center mt-5">
@@ -417,6 +451,40 @@ function SanForm({
                                         ))}
                                     </div>
                                 </div>
+                            )}
+
+                            {data.isBoss && tipo == "crear" && areasConJefe.length > 0 && (
+                                <div className="lg:col-span-2 bg-yellow-50 border border-yellow-300 text-yellow-900 px-4 py-3 rounded mb-2">
+                                    <p className="font-semibold text-sm mb-1">
+                                        Estas areas ya tienen un jefe activo:
+                                    </p>
+                                    <ul className="list-disc pl-5 text-sm">
+                                        {areasConJefe.map(([area, jefe]) => (
+                                            <li key={area}>
+                                                <strong>{area}</strong>: {jefe.ananam} ({jefe.anacod}), {jefe.a_cargo} empleado(s) a cargo
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <label className="flex items-center mt-2 text-sm">
+                                        <input
+                                            type="checkbox"
+                                            className="mr-2"
+                                            checked={!!data.reemplazar_jefe}
+                                            onChange={(e) =>
+                                                setData({
+                                                    ...data,
+                                                    reemplazar_jefe: e.target.checked,
+                                                })
+                                            }
+                                        />
+                                        Reemplaza al jefe actual (si no se marca, no se puede guardar como jefe)
+                                    </label>
+                                </div>
+                            )}
+                            {data.isBoss && tipo == "crear" && errors.jefaturas && (
+                                <p className="lg:col-span-2 text-red-600 text-sm">
+                                    {errors.jefaturas}
+                                </p>
                             )}
 
                             <TextInput

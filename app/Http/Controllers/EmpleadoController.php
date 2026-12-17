@@ -18,6 +18,7 @@ use App\Services\PresupuestosApiClient;
 use DateTime;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Redirect;
@@ -266,6 +267,7 @@ class EmpleadoController extends Controller {
             'presupuestosCentrosCosto' => $presupuestosCentrosCosto,
             'presupuestosCuentas' => $presupuestosCuentas,
             'presupuestosWarning' => $presupuestosWarning,
+            'propuestaJefe' => session( 'propuesta_jefe' ),
             'ultimasAcciones' => EmpleadoAccion::with('tipo')
                 ->where('anacod', $anacod)
                 ->orderByDesc('fecha_inicio')
@@ -402,6 +404,9 @@ class EmpleadoController extends Controller {
             'fecha_ingreso' => 'nullable|date',
             'horario_id' => 'required|integer',
             'isBoss' => 'required|boolean',
+            'jefaturas' => 'sometimes|array',
+            'jefaturas.*' => 'string|max:10',
+            'reemplazar_jefe' => 'sometimes|boolean',
             'lider_area' => 'required|string|max:50',
             'anaimg' => 'nullable|string|max:255',
             'crear_en_presupuestos' => 'sometimes|boolean',
@@ -430,7 +435,20 @@ class EmpleadoController extends Controller {
             ] );
         }
 
-        //dd($request->all());
+        // Un area no puede tener dos jefes activos: si el nuevo empleado es jefe y
+        // alguna de sus areas ya tiene jefe activo, solo se permite si se marca
+        // explicitamente que reemplaza al jefe actual.
+        $esJefe = $request->boolean( 'isBoss' );
+        $areasJefatura = $esJefe ? $this->areasDeJefatura( $request ) : [];
+        $jefesActuales = $esJefe ? array_filter( Empleado::jefesActualesDeAreas( $areasJefatura ) ) : [];
+        if ( ! empty( $jefesActuales ) && ! $request->boolean( 'reemplazar_jefe' ) ) {
+            $detalle = collect( $jefesActuales )
+                ->map( fn( $j, $area ) => "{$area}: {$j['ananam']} ({$j['anacod']})" )
+                ->implode( '; ' );
+            throw ValidationException::withMessages( [
+                'jefaturas' => "Ya hay un jefe activo en el area. {$detalle}. Marque \"Reemplaza al jefe actual\" si el nuevo empleado toma su lugar.",
+            ] );
+        }
 
         Log::info( 'Presupuestos: store() reached', [
             'anacod' => $validatedData['anacod'] ?? null,
@@ -440,7 +458,7 @@ class EmpleadoController extends Controller {
         ] );
 
         $empleado = Empleado::create( collect( $validatedData )->except( [
-            'crear_en_presupuestos', 'presupuestos_cc_cuentas',
+            'crear_en_presupuestos', 'presupuestos_cc_cuentas', 'jefaturas', 'reemplazar_jefe',
         ] )->all() );
 
         Log::info( 'Presupuestos: Empleado creado localmente OK', [
@@ -475,8 +493,103 @@ class EmpleadoController extends Controller {
             Log::error( 'Error al enviar correo de confirmación: ' . $e->getMessage() );
         }
 
+        $redirect = Redirect::route( 'empleados.show', [ $empleado->anacod ] );
 
-        return Redirect::route( 'empleados.show', [ $empleado->anacod ] );
+        // Si es jefe, se propone (en la vista del empleado) cambiar el anajef de
+        // los empleados activos de sus areas. El cambio solo se hace si se confirma.
+        if ( $esJefe ) {
+            try {
+                $excluir = array_merge(
+                    [ $empleado->anacod ],
+                    array_column( array_values( $jefesActuales ), 'anacod' )
+                );
+                $empleadosArea = Empleado::empleadosActivosDeAreas( $areasJefatura, $excluir );
+                if ( ! empty( $empleadosArea ) ) {
+                    $redirect->with( 'propuesta_jefe', [
+                        'areas' => $areasJefatura,
+                        'jefes_reemplazados' => array_values( $jefesActuales ),
+                        'empleados' => $empleadosArea,
+                    ] );
+                }
+            } catch ( \Throwable $e ) {
+                Log::error( 'Error al preparar la propuesta de cambio de jefe: ' . $e->getMessage() );
+            }
+        }
+
+        return $redirect;
+    }
+
+    /**
+     * Areas de las que el empleado sera jefe: las jefaturas marcadas o, si no hay, su area.
+     */
+    protected function areasDeJefatura( Request $request ): array {
+        $areas = array_filter( array_map(
+            fn( $a ) => strtoupper( trim( (string) $a ) ),
+            (array) $request->input( 'jefaturas', [] )
+        ) );
+        if ( empty( $areas ) && $request->filled( 'anarea' ) ) {
+            $areas = [ strtoupper( trim( (string) $request->input( 'anarea' ) ) ) ];
+        }
+        return array_values( array_unique( $areas ) );
+    }
+
+    /**
+     * Jefe activo de cada area pedida (para avisar en el formulario de alta).
+     */
+    public function jefeArea( Request $request ) {
+        $request->validate( [
+            'areas' => 'required|array|min:1',
+            'areas.*' => 'string|max:10',
+        ] );
+
+        return response()->json( [
+            'jefes' => Empleado::jefesActualesDeAreas( $request->input( 'areas' ) ),
+        ] );
+    }
+
+    /**
+     * Pone a $anacod como jefe inmediato (anajef) de los empleados confirmados.
+     */
+    public function actualizarJefeArea( Request $request, $anacod ) {
+        $validated = $request->validate( [
+            'anacods' => 'required|array|min:1',
+            'anacods.*' => 'string|max:50',
+        ] );
+
+        $jefe = Empleado::where( 'anacod', $anacod )->where( 'anasta', 'A' )->first();
+        if ( ! $jefe ) {
+            return response()->json( [ 'message' => 'El jefe no existe o no esta activo.' ], 422 );
+        }
+        $jefeAnacod = trim( $jefe->anacod );
+
+        $anacods = array_values( array_unique( array_filter( array_map(
+            fn( $a ) => strtoupper( trim( $a ) ),
+            $validated['anacods']
+        ), fn( $a ) => $a !== '' && $a !== strtoupper( $jefeAnacod ) ) ) );
+
+        $empleados = Empleado::whereIn( DB::raw( 'UPPER(TRIM(anacod))' ), $anacods )
+            ->where( 'anasta', 'A' )
+            ->where( 'anatip', 'U' )
+            ->get( [ 'anacod', 'anajef' ] );
+
+        if ( $empleados->isEmpty() ) {
+            return response()->json( [ 'message' => 'No hay empleados activos para actualizar.' ], 422 );
+        }
+
+        $anteriores = $empleados->mapWithKeys( fn( $e ) => [ trim( $e->anacod ) => $e->anajef ] )->all();
+
+        $actualizados = DB::connection( 'san' )->transaction( function () use ( $empleados, $jefeAnacod ) {
+            return Empleado::whereIn( 'anacod', $empleados->pluck( 'anacod' )->all() )
+                ->update( [ 'anajef' => $jefeAnacod ] );
+        } );
+
+        Log::info( 'Empleados: anajef actualizado por alta de jefe', [
+            'jefe' => $jefeAnacod,
+            'usuario' => optional( $request->user() )->email,
+            'anajef_anterior' => $anteriores,
+        ] );
+
+        return response()->json( [ 'actualizados' => $actualizados ] );
     }
 
     protected function syncPresupuestoCreate( Empleado $empleado, array $ccCuentas, ?EmpleadoPresupuesto $existing = null ): EmpleadoPresupuesto {

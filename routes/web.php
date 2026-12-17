@@ -91,6 +91,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/empleados/nuevo', [EmpleadoController::class, 'create'])->name('empleados.create');
     Route::post('/empleados/store', [EmpleadoController::class, 'store'])->name('empleados.store');
     Route::patch('/empleados/{anacod}', [EmpleadoController::class, 'update'])->name('empleados.update');
+    Route::get('/empleados/jefe-area', [EmpleadoController::class, 'jefeArea'])->name('empleados.jefe-area');
+    Route::post('/empleados/{anacod}/actualizar-jefe-area', [EmpleadoController::class, 'actualizarJefeArea'])->name('empleados.actualizar-jefe-area');
     Route::get('/empleados/{anacod}', [EmpleadoController::class, 'show'])->name('empleados.show');
     Route::delete('/empleados/{anacod}/baja', [EmpleadoController::class, 'baja'])->name('empleados.baja');
     Route::get('asistencia/resumen/{anio}/{mes}', [AsistenciaController::class, 'resumenFecha'])->name('resumen.fecha');

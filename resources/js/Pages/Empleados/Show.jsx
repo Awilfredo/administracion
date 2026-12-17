@@ -9,6 +9,7 @@ import { ManejoFechas } from "@/Helpers/ManejoFechas";
 import DangerButton from "@/Components/DangerButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackEmpleados from "./components/BackEmpleados";
+import ActualizarJefeAreaModal from "./components/ActualizarJefeAreaModal";
 import PerfilAplicaciones from "@/Components/PerfilAplicaciones";
 import Nav from "./Partials/Nav";
 import AprobadorTemporalModal from "@/Components/AprobadorTemporalModal";
@@ -35,8 +36,10 @@ const ShowEmpleado = ({
     aprobadoresTemporales = [],
     presupuestosCuentas = [],
     presupuestosWarning = null,
+    propuestaJefe = null,
 }) => {
     const [disabled, setDisabled] = useState(true);
+    const [propuestaJefeAbierta, setPropuestaJefeAbierta] = useState(!!propuestaJefe);
     const defaultData = {
         anacod: empleado.anacod ? empleado.anacod : "", // Validación
         ananam: empleado.ananam ? empleado.ananam : "",
@@ -839,6 +842,13 @@ const ShowEmpleado = ({
                     </div>
                 )}
             </div>
+            {propuestaJefeAbierta && propuestaJefe && (
+                <ActualizarJefeAreaModal
+                    jefe={empleado}
+                    propuesta={propuestaJefe}
+                    onClose={() => setPropuestaJefeAbierta(false)}
+                />
+            )}
         </AuthenticatedLayout>
     );
 };
