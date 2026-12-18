@@ -268,6 +268,7 @@ class EmpleadoController extends Controller {
             'presupuestosCuentas' => $presupuestosCuentas,
             'presupuestosWarning' => $presupuestosWarning,
             'propuestaJefe' => session( 'propuesta_jefe' ),
+            'aprobadorOfertas' => session( 'aprobador_ofertas' ),
             'ultimasAcciones' => EmpleadoAccion::with('tipo')
                 ->where('anacod', $anacod)
                 ->orderByDesc('fecha_inicio')
@@ -321,6 +322,22 @@ class EmpleadoController extends Controller {
         }
 
         $this->deactivatePresupuestoUser( $empleado );
+
+        // Al salir, el empleado deja de poder aprobar ofertas: se borran todos sus
+        // registros (automaticos o cargados a mano). Las filas quedan en el log.
+        try {
+            $borrados = Empleado::quitarAprobadorOfertas( $empleado->anacod );
+            if ( ! empty( $borrados ) ) {
+                Log::info( 'Empleados: permisos de aprobacion de ofertas borrados por baja', [
+                    'anacod' => $empleado->anacod,
+                    'filas' => $borrados,
+                ] );
+            }
+        } catch ( \Throwable $e ) {
+            Log::error( 'Error al borrar permisos de aprobacion de ofertas en la baja: ' . $e->getMessage(), [
+                'anacod' => $empleado->anacod,
+            ] );
+        }
 
         return redirect()->route( 'empleados.index' );
     }
@@ -485,6 +502,27 @@ class EmpleadoController extends Controller {
             Log::error( 'Error al asignar roles, reportes o suplementarios: ' . $e->getMessage() );
         }
 
+        // Jefes de Direccion General (DIG) y Ventas (VTS) reciben automaticamente
+        // permiso para aprobar ofertas; las demas areas se siguen asignando a mano.
+        $aprobadorOfertas = [];
+        if ( $esJefe ) {
+            try {
+                $aprobadorOfertas = Empleado::asignarAprobadorOfertas(
+                    $empleado->anacod, (string) $empleado->anapai, $areasJefatura
+                );
+                if ( ! empty( $aprobadorOfertas ) ) {
+                    Log::info( 'Empleados: permisos de aprobacion de ofertas asignados', [
+                        'anacod' => $empleado->anacod,
+                        'permisos' => $aprobadorOfertas,
+                    ] );
+                }
+            } catch ( \Throwable $e ) {
+                Log::error( 'Error al asignar permisos de aprobacion de ofertas: ' . $e->getMessage(), [
+                    'anacod' => $empleado->anacod,
+                ] );
+            }
+        }
+
         //Redirect user
         try {
             $recipients = [ 'it-global@red.com.sv', 'aayala@red.com.sv' ];
@@ -494,6 +532,9 @@ class EmpleadoController extends Controller {
         }
 
         $redirect = Redirect::route( 'empleados.show', [ $empleado->anacod ] );
+        if ( ! empty( $aprobadorOfertas ) ) {
+            $redirect->with( 'aprobador_ofertas', $aprobadorOfertas );
+        }
 
         // Si es jefe, se propone (en la vista del empleado) cambiar el anajef de
         // los empleados activos de sus areas. El cambio solo se hace si se confirma.

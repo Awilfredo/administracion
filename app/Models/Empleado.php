@@ -150,6 +150,97 @@ class Empleado extends Model {
         ], DB::connection( 'san' )->select( $sql, $bindings ) );
     }
 
+    /**
+     * Permisos automaticos de aprobacion de ofertas por area de jefatura
+     * (cliente.pro_aprobadores_ofertas). Las demas areas se asignan a mano.
+     *  - DIG (Direccion General): rango A en todos los paises.
+     *  - VTS (Jefatura de Ventas): rango B en el pais del empleado.
+     */
+    public const APROBADORES_OFERTAS_POR_AREA = [
+        'DIG' => [ 'rango' => 'A', 'paises' => [ 'SV', 'GT' ] ],
+        'VTS' => [ 'rango' => 'B', 'paises' => null ],
+    ];
+
+    /**
+     * Asigna los permisos de aprobacion de ofertas que corresponden a las areas
+     * de jefatura. No duplica filas: si ya existe la combinacion la reactiva.
+     *
+     * @return array<int, array{pais:string,rango_code:string,accion:string}>
+     */
+    public static function asignarAprobadorOfertas( string $anacod, string $paisEmpleado, array $areas ): array {
+        $anacod = strtoupper( trim( $anacod ) );
+        $paisEmpleado = strtoupper( trim( $paisEmpleado ) );
+
+        $permisos = [];
+        foreach ( $areas as $area ) {
+            $regla = self::APROBADORES_OFERTAS_POR_AREA[ strtoupper( trim( (string) $area ) ) ] ?? null;
+            if ( ! $regla ) {
+                continue;
+            }
+            foreach ( $regla['paises'] ?? [ $paisEmpleado ] as $pais ) {
+                $permisos[ "{$pais}|{$regla['rango']}" ] = [ $pais, $regla['rango'] ];
+            }
+        }
+        if ( empty( $permisos ) || $anacod === '' ) {
+            return [];
+        }
+
+        return DB::connection( 'san' )->transaction( function () use ( $anacod, $permisos ) {
+            $db = DB::connection( 'san' );
+            $resultado = [];
+            foreach ( $permisos as [ $pais, $rango ] ) {
+                $existente = $db->selectOne(
+                    'SELECT id, activo FROM cliente.pro_aprobadores_ofertas
+                     WHERE UPPER(TRIM(anacod)) = ? AND pais = ? AND rango_code = ?
+                     ORDER BY activo DESC, id LIMIT 1',
+                    [ $anacod, $pais, $rango ]
+                );
+                if ( ! $existente ) {
+                    $db->insert(
+                        'INSERT INTO cliente.pro_aprobadores_ofertas (pais, anacod, rango_code, activo) VALUES (?, ?, ?, true)',
+                        [ $pais, $anacod, $rango ]
+                    );
+                    $accion = 'asignado';
+                } elseif ( ! $existente->activo ) {
+                    $db->update(
+                        'UPDATE cliente.pro_aprobadores_ofertas SET activo = true, updated_at = now() WHERE id = ?',
+                        [ $existente->id ]
+                    );
+                    $accion = 'reactivado';
+                } else {
+                    $accion = 'ya existia';
+                }
+                $resultado[] = [ 'pais' => $pais, 'rango_code' => $rango, 'accion' => $accion ];
+            }
+            return $resultado;
+        } );
+    }
+
+    /**
+     * Borra todos los permisos de aprobacion de ofertas de un empleado.
+     * Devuelve las filas borradas para dejarlas en el log.
+     */
+    public static function quitarAprobadorOfertas( string $anacod ): array {
+        $anacod = strtoupper( trim( $anacod ) );
+        if ( $anacod === '' ) {
+            return [];
+        }
+        return DB::connection( 'san' )->transaction( function () use ( $anacod ) {
+            $db = DB::connection( 'san' );
+            $filas = $db->select(
+                'SELECT id, pais, anacod, rango_code, activo FROM cliente.pro_aprobadores_ofertas WHERE UPPER(TRIM(anacod)) = ?',
+                [ $anacod ]
+            );
+            if ( ! empty( $filas ) ) {
+                $db->delete(
+                    'DELETE FROM cliente.pro_aprobadores_ofertas WHERE id IN (' . implode( ',', array_fill( 0, count( $filas ), '?' ) ) . ')',
+                    array_map( fn( $f ) => $f->id, $filas )
+                );
+            }
+            return array_map( fn( $f ) => (array) $f, $filas );
+        } );
+    }
+
     public static function posiciones() {
         $posiciones = DB::connection( 'san' )->select( "SELECT DISTINCT anapos FROM aplicaciones.pro_anacod WHERE anasta='A' AND anatip='U'" );
         return $posiciones;

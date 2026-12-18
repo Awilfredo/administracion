@@ -161,6 +161,35 @@ Las areas evaluadas son las `jefaturas` marcadas en el formulario o, si no hay n
 
 Solo se modifica `anajef`; `lider_area`, `segundo_jefe` y el jefe inmediato de mensajeria no cambian. Al jefe reemplazado no se le hace ningun cambio.
 
+## Permisos para aprobar ofertas (`cliente.pro_aprobadores_ofertas`)
+
+Los jefes de Direccion General y de Ventas reciben automaticamente permiso para aprobar ofertas; los de otras areas se siguen cargando a mano en la tabla.
+
+### Al crear un empleado jefe
+
+`EmpleadoController::store` llama a `Empleado::asignarAprobadorOfertas` con las areas de jefatura (`jefaturas` o, si no hay, `anarea`). Las reglas estan en `Empleado::APROBADORES_OFERTAS_POR_AREA`:
+
+- `DIG` (Direccion General) → rango `A` en **SV y GT**.
+- `VTS` (Jefatura de Ventas) → rango `B` en el **pais del empleado** (`anapai`).
+
+La tabla no tiene restriccion unica, asi que antes de insertar se busca la combinacion `anacod` + `pais` + `rango_code`: si existe no se duplica y, si estaba con `activo=false`, se reactiva. Los permisos asignados se muestran en la ficha del empleado y quedan en el log. Si la asignacion falla, se registra el error y el alta sigue.
+
+### Al dar de baja
+
+`EmpleadoController::baja` borra **todos** los registros del empleado en la tabla (automaticos o cargados a mano) con `Empleado::quitarAprobadorOfertas`. Las filas borradas quedan en el log (`Empleados: permisos de aprobacion de ofertas borrados por baja`) para poder restaurarlas a mano.
+
+Reemplazar a un jefe en el alta ("Reemplaza al jefe actual") no le quita los permisos al jefe anterior: se le quitan en su baja.
+
+### Limpiar permisos de empleados ya inactivos
+
+```bash
+# Ver que se borraria
+php artisan aprobadores-ofertas:limpiar-inactivos --dry-run
+
+# Borrar los permisos de empleados con anasta distinto de 'A' o que no existen
+php artisan aprobadores-ofertas:limpiar-inactivos
+```
+
 ## Learning Laravel
 
 Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.

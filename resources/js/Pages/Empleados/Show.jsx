@@ -37,6 +37,7 @@ const ShowEmpleado = ({
     presupuestosCuentas = [],
     presupuestosWarning = null,
     propuestaJefe = null,
+    aprobadorOfertas = null,
 }) => {
     const [disabled, setDisabled] = useState(true);
     const [propuestaJefeAbierta, setPropuestaJefeAbierta] = useState(!!propuestaJefe);
@@ -842,6 +843,20 @@ const ShowEmpleado = ({
                     </div>
                 )}
             </div>
+            {Array.isArray(aprobadorOfertas) && aprobadorOfertas.length > 0 && (
+                <div className="fixed bottom-4 right-4 z-40 max-w-sm bg-green-50 border border-green-300 text-green-900 px-4 py-3 rounded shadow">
+                    <p className="font-semibold text-sm mb-1">
+                        Permisos para aprobar ofertas
+                    </p>
+                    <ul className="list-disc pl-5 text-sm">
+                        {aprobadorOfertas.map((p) => (
+                            <li key={`${p.pais}-${p.rango_code}`}>
+                                {p.pais}, rango {p.rango_code}: {p.accion}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
             {propuestaJefeAbierta && propuestaJefe && (
                 <ActualizarJefeAreaModal
                     jefe={empleado}
